@@ -166,8 +166,13 @@ pub(super) unsafe fn windows_rows() -> Vec<Row> {
         .hint(tr!("topbar.auto_pauses_banners_while_explorer_or_wi")),
     ]);
     if crate::toast_enabled(crate::opt(Opt::NoToasts)) {
-        let sides = [(0u32, tr!("topbar.right_2").into()), (1u32, tr!("topbar.left_2").into())];
-        v.push(choice(tr!("topbar.notification_position"), &sides, crate::opt(Opt::NotifySide).min(1), |val| { crate::set_opt(Opt::NotifySide, val); crate::notify_ui::on_theme_changed(); }));
+        let sides = [
+            (0u32, tr!("topbar.right_2").into()),
+            (1u32, tr!("topbar.left_2").into()),
+            (2u32, tr!("topbar.top_right").into()),
+            (3u32, tr!("topbar.top_left").into()),
+        ];
+        v.push(choice(tr!("topbar.notification_position"), &sides, crate::opt(Opt::NotifySide).min(3), |val| { crate::set_opt(Opt::NotifySide, val); crate::notify_ui::on_theme_changed(); }));
     }
     if crate::toast_enabled(crate::opt(Opt::NoToasts)) && crate::BAT.get().0 >= 0 {
         v.push(toggle(tr!("topbar.warn_when_the_battery_is_low"), crate::opt(Opt::NoLowBattery) == 0, || flip(Opt::NoLowBattery)).hint(tr!("topbar.at_15_and_10_without_explorer")));

@@ -12,10 +12,20 @@ pub(crate) enum BarEdge { Bottom, Top, Left, Right }
 pub(crate) enum PresentMode { Standard, Floating }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NotifySide { Right, Left }
+pub(crate) enum NotifySide { Right, Left, TopRight, TopLeft }
+
+impl NotifySide {
+    pub(crate) fn is_right(self) -> bool { matches!(self, Self::Right | Self::TopRight) }
+    pub(crate) fn is_top(self) -> bool { matches!(self, Self::TopRight | Self::TopLeft) }
+}
 
 pub(crate) fn notify_side_from_opt(v: u32) -> NotifySide {
-    if v == 1 { NotifySide::Left } else { NotifySide::Right }
+    match v {
+        1 => NotifySide::Left,
+        2 => NotifySide::TopRight,
+        3 => NotifySide::TopLeft,
+        _ => NotifySide::Right,
+    }
 }
 
 pub(crate) fn mode_for(mac_dock: bool, dock: bool, fit_content: bool, float_dock: bool) -> PresentMode {
@@ -163,8 +173,14 @@ fn plan_layout(input: &AnchorInput, w: i32, margin: i32, gap: i32) -> Plan {
     let work = input.work;
     let ref_r = dock_ref(input);
     let dock_h = (ref_r[3] - ref_r[1]).max(0) as f32;
+    if input.side.is_top() {
+        let right_side = input.side.is_right();
+        let anchor_y = work[1] + margin;
+        let target_x = clamp_x(if right_side { work[2] - margin - w } else { work[0] + margin }, w, work, margin);
+        return Plan { target_x, upward: false, anchor_y, anchor: (f32::from(right_side), 0.0), clamp_area: work, fallback_stacked: false, horiz_from_dock: false, dock_edge_x: 0.0, dock_h };
+    }
     if input.mode == PresentMode::Standard {
-        let right_side = input.side == NotifySide::Right;
+        let right_side = input.side.is_right();
         let upward = input.edge != BarEdge::Top;
         let anchor_y = if upward { work[3] - margin } else { work[1] + margin };
         let target_x = clamp_x(if right_side { work[2] - margin - w } else { work[0] + margin }, w, work, margin);
@@ -172,7 +188,7 @@ fn plan_layout(input: &AnchorInput, w: i32, margin: i32, gap: i32) -> Plan {
     }
     match input.edge {
         BarEdge::Bottom | BarEdge::Top => {
-            let (is_bottom, right_side) = (input.edge == BarEdge::Bottom, input.side == NotifySide::Right);
+            let (is_bottom, right_side) = (input.edge == BarEdge::Bottom, input.side.is_right());
             let has_room = input.bar_visible && if right_side { ref_r[2] + gap + w <= work[2] - margin } else { ref_r[0] - gap - w >= work[0] + margin };
             if has_room {
                 let target_x = if right_side { ref_r[2] + gap } else { ref_r[0] - gap - w };
@@ -217,11 +233,11 @@ pub(crate) fn stack_rects(input: &AnchorInput, heights: &[i32], overflow: usize)
         };
         let target = [plan.target_x, top, plan.target_x + w, top + h];
         let target_shape = CardShape { x: plan.target_x as f32, y: top as f32, w: w as f32, h: h as f32, r: target_r };
-        let (seed, bridge) = if input.mode == PresentMode::Standard {
-            let sx = if input.side == NotifySide::Right { (work[2] + margin) as f32 } else { (work[0] - w - margin) as f32 };
+        let (seed, bridge) = if input.mode == PresentMode::Standard || input.side.is_top() {
+            let sx = if input.side.is_right() { (work[2] + margin) as f32 } else { (work[0] - w - margin) as f32 };
             (CardShape { x: sx, y: top as f32, w: w as f32, h: h as f32, r: target_r }, None)
         } else if plan.horiz_from_dock {
-            let right_side = input.side == NotifySide::Right;
+            let right_side = input.side.is_right();
             let sw = (24.0 * scale).max(14.0);
             let sh = plan.dock_h.max(24.0 * scale).min(h as f32);
             let sr = if input.square { 0.0 } else { sh * 0.5 };
@@ -234,7 +250,7 @@ pub(crate) fn stack_rects(input: &AnchorInput, heights: &[i32], overflow: usize)
             let sh = (16.0 * scale).max(10.0);
             let sr = if input.square { 0.0 } else { sh * 0.5 };
             let sx = match input.edge {
-                BarEdge::Bottom | BarEdge::Top if input.side == NotifySide::Right => (plan.target_x + w) as f32 - sw,
+                BarEdge::Bottom | BarEdge::Top if input.side.is_right() => (plan.target_x + w) as f32 - sw,
                 BarEdge::Bottom | BarEdge::Top => plan.target_x as f32,
                 BarEdge::Left => plan.dock_edge_x - sh * 0.5,
                 BarEdge::Right => plan.dock_edge_x - sh * 0.5,

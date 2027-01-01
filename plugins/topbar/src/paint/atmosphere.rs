@@ -8,7 +8,7 @@ pub(super) fn texture_key() -> Option<u16> {
 }
 
 fn transparency() -> u8 {
-    if atmos::current().is_some() { atmos::config().transparency } else { 0 }
+    if atmos::current().is_some() { atmos::config().bar_transparency } else { 0 }
 }
 
 // The bar must keep receiving clicks even when its background is transparent.

@@ -136,7 +136,9 @@ pub(super) fn choices(id: u8) -> (Vec<String>, Option<usize>) {
         32 => (vec![
             tr!("rust_settings.right_3").into(),
             tr!("rust_settings.left_3").into(),
-        ], Some(read_opt("topbar-notify-side.txt").min(1) as usize)),
+            tr!("rust_settings.top_right").into(),
+            tr!("rust_settings.top_left").into(),
+        ], Some(read_opt("topbar-notify-side.txt").min(3) as usize)),
         35 => (vec![
             tr!("rust_settings.button_mode_combine").into(),
             tr!("rust_settings.button_mode_titles").into(),
@@ -190,7 +192,7 @@ pub(super) fn choose(owner: HWND, id: u8, i: usize) {
         25 => { let f = clock_format(); set_clock_format(ClockFormat { date: i.min(3) as u8, ..f }); }
         29 => write_opt(super::HIDE_SLIDE_FILE, if i <= 2 { i as u32 } else { 0 }, 0),
         30 => if i == 3 { super::start_icon::pick_and_apply(owner); } else { write_opt("topbar-start-icon.txt", match i { 1 => 1, 2 => 2, _ => 0 }, 0); },
-        32 => write_opt("topbar-notify-side.txt", i.min(1) as u32, 0),
+        32 => write_opt("topbar-notify-side.txt", i.min(3) as u32, 0),
         34 => write_opt(NO_TOASTS_FILE, toast_mode_value(i), 0),
         35 => write_opt("topbar-never-combine.txt", i.min(2) as u32, 0),
         37 => write_opt("topbar-wheel-window.txt", wheel_window_value(i), 0),

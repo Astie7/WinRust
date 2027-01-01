@@ -3,7 +3,7 @@ use crate::{Op, Row, note};
 use winrust_common::style::{self as st, Style, atmos::{self, Config, NAMES}};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Appearance { Theme, Landscape, Transparency, Grain }
+pub(crate) enum Appearance { Theme, Landscape, Transparency, BarTransparency, Grain }
 use Appearance::*;
 
 // Preserve the original fine steps and all previous selections, then offer
@@ -18,7 +18,8 @@ pub(crate) fn appearance_rows() -> Vec<Row> {
         Row::Cycle(tr!("rust_settings.theme").into(), theme_name, Op::Appearance(Theme)),
         Row::Cycle(tr!("rust_settings.winrust_style").into(), || st::style().title().into(), Op::Gallery),
         Row::Switch(tr!("rust_settings.pixel_landscape").into(), || atmos::current().map(|_| atmos::config().scenery), Op::Appearance(Landscape)),
-        Row::Cycle(tr!("rust_settings.transparency").into(), || percent(atmos::config().transparency), Op::Appearance(Transparency)),
+        Row::Cycle(tr!("rust_settings.settings_transparency").into(), || percent(atmos::config().settings_transparency), Op::Appearance(Transparency)),
+        Row::Cycle(tr!("rust_settings.taskbar_transparency").into(), || percent(atmos::config().bar_transparency), Op::Appearance(BarTransparency)),
         Row::Cycle(tr!("rust_settings.glass_grain").into(), || percent(atmos::config().grain), Op::Appearance(Grain)),
     ]
 }
@@ -43,7 +44,7 @@ impl Appearance {
     pub(crate) fn listed(self) -> bool {
         match self {
             Theme => st::style() == Style::Normal,
-            Transparency | Grain => atmos::current().is_some(),
+            Transparency | BarTransparency | Grain => atmos::current().is_some(),
             _ => false,
         }
     }
@@ -54,7 +55,8 @@ impl Appearance {
                 let labels = std::iter::once(original()).chain(NAMES).map(String::from).collect();
                 Some((labels, Some(cfg.preset as usize)))
             }
-            Transparency => Some(((0..=atmos::MAX_TRANSPARENCY).map(|v| format!("{v} %")).collect(), Some(cfg.transparency as usize))),
+            Transparency => Some(((0..=atmos::MAX_TRANSPARENCY).map(|v| format!("{v} %")).collect(), Some(cfg.settings_transparency as usize))),
+            BarTransparency => Some(((0..=atmos::MAX_TRANSPARENCY).map(|v| format!("{v} %")).collect(), Some(cfg.bar_transparency as usize))),
             Grain => Some((grain_levels().map(|v| format!("{v} %")).collect(), grain_levels().position(|v| v == cfg.grain))),
             Landscape => None,
         }
@@ -69,7 +71,8 @@ impl Appearance {
         if self != Theme && cfg.preset == 0 { return None; }
         match (self, index) {
             (Theme, Some(i)) if i <= NAMES.len() => cfg.preset = i as u8,
-            (Transparency, Some(i)) if i <= atmos::MAX_TRANSPARENCY as usize => cfg.transparency = i as u8,
+            (Transparency, Some(i)) if i <= atmos::MAX_TRANSPARENCY as usize => cfg.settings_transparency = i as u8,
+            (BarTransparency, Some(i)) if i <= atmos::MAX_TRANSPARENCY as usize => cfg.bar_transparency = i as u8,
             (Grain, Some(i)) => cfg.grain = grain_levels().nth(i)?,
             (Landscape, None) => cfg.scenery = !cfg.scenery,
             _ => return None,
@@ -113,7 +116,7 @@ mod tests {
 
     #[test]
     fn selecting_original_preserves_choices_and_rejects_late_popup_answers() {
-        let cfg = Config { preset: 4, transparency: 15, grain: 60, ..Config::default() };
+        let cfg = Config { preset: 4, transparency: 15, bar_transparency: 15, settings_transparency: 15, grain: 60, ..Config::default() };
         let off = Theme.change(cfg, Some(0)).unwrap();
         assert_eq!(off.preset, 0);
         assert!(Transparency.change(off, Some(0)).is_none());
@@ -131,7 +134,7 @@ mod tests {
             for i in 0..len {
                 let changed = setting.change(cfg, Some(i)).unwrap();
                 assert_eq!(setting.picker(changed).unwrap().1, Some(i));
-                if setting == Transparency { assert_eq!(changed.transparency as usize, i); }
+                if setting == Transparency { assert_eq!(changed.settings_transparency as usize, i); }
                 if setting == Grain {
                     let value = if i <= 20 { i*5 } else { 100+(i-20)*25 };
                     assert_eq!(changed.grain as usize, value);

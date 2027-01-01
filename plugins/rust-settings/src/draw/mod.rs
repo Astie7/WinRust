@@ -224,7 +224,7 @@ pub(super) unsafe fn frame(hwnd: HWND) {
     let corner = if compact || t.square { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
     set(DWMWA_WINDOW_CORNER_PREFERENCE,corner as u32);
     // The Settings window starts opaque. Remove layering again when the preset is disabled.
-    let alpha = window_alpha(t.themed, winrust_common::style::atmos::config().transparency);
+    let alpha = window_alpha(t.themed, winrust_common::style::atmos::config().settings_transparency);
     unsafe {
         let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
         let opaque = ex & !WS_EX_LAYERED;

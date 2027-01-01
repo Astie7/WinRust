@@ -21,14 +21,18 @@ pub const MAX_GRAIN: u16 = 500;
 pub struct Config {
     pub preset: u8,
     pub scenery: bool,
-    /// Percent of the desktop showing through, 0 means fully opaque.
+    /// Fallback percent of the desktop showing through, 0 means fully opaque.
     pub transparency: u8,
+    /// Per-component override for the Taskbar / Topbar (0..=MAX_TRANSPARENCY).
+    pub bar_transparency: u8,
+    /// Per-component override for Settings windows (0..=MAX_TRANSPARENCY).
+    pub settings_transparency: u8,
     /// Percent of the original texture amplitude. Stored in the high 16 bits.
     pub grain: u16,
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { preset: 0, scenery: true, transparency: 0, grain: 25 }
+        Self { preset: 0, scenery: true, transparency: 0, bar_transparency: 0, settings_transparency: 0, grain: 25 }
     }
 }
 
@@ -37,29 +41,50 @@ impl Config {
         u32::from(self.preset) | (u32::from(self.scenery) << 7)
             | (u32::from(self.transparency) << 8) | (u32::from(self.grain) << 16)
     }
-    fn unpack(v: u32) -> Self {
-        Self { preset: (v & 63) as u8, scenery: v & 128 != 0,
-            transparency: (v >> 8) as u8, grain: (v >> 16) as u16 }
+    fn pack_extra(self) -> u32 {
+        u32::from(self.bar_transparency) | (u32::from(self.settings_transparency) << 8)
+    }
+    fn unpack_all(v: u32, extra: u32) -> Self {
+        Self {
+            preset: (v & 63) as u8,
+            scenery: v & 128 != 0,
+            transparency: (v >> 8) as u8,
+            bar_transparency: (extra & 255) as u8,
+            settings_transparency: ((extra >> 8) & 255) as u8,
+            grain: (v >> 16) as u16,
+        }
     }
     fn valid(self) -> bool {
-        self.preset as usize <= NAMES.len() && self.transparency <= MAX_TRANSPARENCY && self.grain <= MAX_GRAIN
+        self.preset as usize <= NAMES.len()
+            && self.transparency <= MAX_TRANSPARENCY
+            && self.bar_transparency <= MAX_TRANSPARENCY
+            && self.settings_transparency <= MAX_TRANSPARENCY
+            && self.grain <= MAX_GRAIN
     }
     fn text(self) -> String {
-        format!("theme={}\nscenery={}\ntransparency={}\ngrain={}\n",
-            self.preset, self.scenery, self.transparency, self.grain)
+        format!(
+            "theme={}\nscenery={}\ntransparency={}\nbar_transparency={}\nsettings_transparency={}\ngrain={}\n",
+            self.preset, self.scenery, self.transparency, self.bar_transparency, self.settings_transparency, self.grain
+        )
     }
     fn parse(s: &str) -> Option<Self> {
         let mut c = Self::default();
+        let (mut has_bar, mut has_settings) = (false, false);
         for line in s.trim_start_matches('\u{feff}').lines().filter(|l| !l.trim().is_empty()) {
             let (key, val) = line.trim().split_once('=')?;
             match key {
                 "theme" => c.preset = val.parse().ok()?,
                 "scenery" => c.scenery = val.parse().ok()?,
                 "transparency" => c.transparency = val.parse().ok()?,
+                "bar_transparency" => { c.bar_transparency = val.parse().ok()?; has_bar = true; }
+                "settings_transparency" => { c.settings_transparency = val.parse().ok()?; has_settings = true; }
                 "grain" => c.grain = val.parse().ok()?,
                 _ => {}
             }
         }
+        // Backwards compatibility: existing files without per-component overrides inherit `transparency`.
+        if !has_bar { c.bar_transparency = c.transparency; }
+        if !has_settings { c.settings_transparency = c.transparency; }
         c.valid().then_some(c)
     }
 }
@@ -111,18 +136,27 @@ fn slot() -> &'static AtomicU32 {
     static CONFIG: OnceLock<AtomicU32> = OnceLock::new();
     CONFIG.get_or_init(|| AtomicU32::new(read().pack()))
 }
-pub fn config() -> Config { Config::unpack(slot().load(Relaxed)) }
+fn extra_slot() -> &'static AtomicU32 {
+    static EXTRA: OnceLock<AtomicU32> = OnceLock::new();
+    EXTRA.get_or_init(|| AtomicU32::new(read().pack_extra()))
+}
+pub fn config() -> Config { Config::unpack_all(slot().load(Relaxed), extra_slot().load(Relaxed)) }
 pub fn current() -> Option<&'static Theme> {
     let id = config().preset.checked_sub(1)?;
     if super::style() != Style::Normal { return None; }
     THEMES.get(id as usize)
 }
-pub(super) fn reload() { slot().store(read().pack(), Relaxed); }
+pub(super) fn reload() {
+    let c = read();
+    slot().store(c.pack(), Relaxed);
+    extra_slot().store(c.pack_extra(), Relaxed);
+}
 pub fn set_config(c: Config) -> io::Result<()> {
     if !c.valid() { return Err(io::Error::from(io::ErrorKind::InvalidInput)); }
     let file = path().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     super::write_atomic_bytes(&file, c.text().as_bytes())?;
     slot().store(c.pack(), Relaxed);
+    extra_slot().store(c.pack_extra(), Relaxed);
     super::broadcast();
     Ok(())
 }
@@ -172,8 +206,8 @@ mod tests {
         for preset in 0..=NAMES.len() as u8 {
             for scenery in [false,true] {
                 for grain in [0, 100, 255, 256, 300, 500] {
-                    let c = Config { preset, scenery, transparency: 35, grain };
-                    assert_eq!(Config::unpack(c.pack()), c);
+                    let c = Config { preset, scenery, transparency: 35, bar_transparency: 20, settings_transparency: 10, grain };
+                    assert_eq!(Config::unpack_all(c.pack(), c.pack_extra()), c);
                     assert_eq!(Config::parse(&c.text()), Some(c));
                     let legacy = format!("pixels=true\n{}", c.text());
                     assert_eq!(Config::parse(&legacy), Some(c));

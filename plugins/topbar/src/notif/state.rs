@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub(super) const EVENT_MIN_GAP: Duration = Duration::from_millis(200);
 pub(super) const MAX_SEEN: usize = 1024;
+pub(super) const CONTENT_DEDUP_WINDOW: Duration = Duration::from_secs(60);
 pub(super) const RECONCILE_FLOOR: Duration = Duration::from_secs(600);
 
 // GetNotificationsAsync can make WpnUserService rewrite hundreds of MiB even when no toast changed.
@@ -132,7 +133,17 @@ pub(super) fn one_line(parts: &[String]) -> String { parts.iter().flat_map(|p| p
 pub(super) fn same_app(source: &str, window: &str) -> bool { !source.is_empty() && source.eq_ignore_ascii_case(window) }
 
 #[derive(Default)]
-pub(super) struct Seen { pub(super) live: HashSet<u32>, pub(super) recent: VecDeque<u32>, pub(super) recent_set: HashSet<u32> }
+pub(super) struct Seen {
+    pub(super) live: HashSet<u32>,
+    pub(super) recent: VecDeque<u32>,
+    pub(super) recent_set: HashSet<u32>,
+    /// Content fingerprints `(aumid, text)` shown recently, preventing duplicate re-pops when an app replaces a toast with a new ID.
+    pub(super) recent_content: VecDeque<(String, Instant)>,
+}
+
+fn content_key(n: &Note) -> String {
+    format!("{}\x1f{}", n.aumid.to_ascii_lowercase(), n.text.trim())
+}
 
 impl Seen {
     pub(super) fn remember_recent(&mut self, id: u32) {
@@ -143,6 +154,19 @@ impl Seen {
         }
     }
     fn take_recent(&mut self, id: u32) { if self.recent_set.remove(&id) { self.recent.retain(|&x| x != id); } }
+    fn prune_content(&mut self, now_at: Instant) {
+        while let Some((_, at)) = self.recent_content.front() {
+            if now_at.duration_since(*at) >= CONTENT_DEDUP_WINDOW { self.recent_content.pop_front(); } else { break; }
+        }
+    }
+    fn content_seen_recently(&self, key: &str) -> bool {
+        !key.ends_with('\x1f') && self.recent_content.iter().any(|(k, _)| k == key)
+    }
+    fn remember_content(&mut self, key: String, now_at: Instant) {
+        if key.ends_with('\x1f') { return; }
+        self.recent_content.push_back((key, now_at));
+        while self.recent_content.len() > MAX_SEEN { self.recent_content.pop_front(); }
+    }
 }
 
 pub(super) fn record_seen(seen: &mut Option<Seen>, ids: &[u32]) {
@@ -155,11 +179,28 @@ pub(super) fn mark_seen_in(seen: &mut Option<Seen>, listed: Option<&[Note]>, id:
 }
 
 pub(super) fn fresh(seen: &mut Option<Seen>, now: &[Note]) -> Vec<Note> {
+    let now_at = Instant::now();
     let new_live: HashSet<u32> = now.iter().map(|n| n.id).collect();
     match seen.as_mut() {
-        None => { *seen = Some(Seen { live: new_live, ..Seen::default() }); Vec::new() }
+        None => {
+            let mut s = Seen { live: new_live, ..Seen::default() };
+            for n in now { s.remember_content(content_key(n), now_at); }
+            *seen = Some(s);
+            Vec::new()
+        }
         Some(s) => {
-            let new: Vec<Note> = now.iter().filter(|n| !s.live.contains(&n.id) && !s.recent_set.contains(&n.id)).cloned().collect();
+            s.prune_content(now_at);
+            let mut new = Vec::new();
+            for n in now {
+                if s.live.contains(&n.id) || s.recent_set.contains(&n.id) { continue; }
+                let ck = content_key(n);
+                if s.content_seen_recently(&ck) {
+                    s.remember_recent(n.id);
+                    continue;
+                }
+                s.remember_content(ck, now_at);
+                new.push(n.clone());
+            }
             for n in now { s.take_recent(n.id); }
             let old_live = std::mem::replace(&mut s.live, new_live);
             for id in old_live { if !s.live.contains(&id) { s.remember_recent(id); } }
