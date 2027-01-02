@@ -232,6 +232,28 @@ pub fn delete_recycle(h: *mut c_void, from: &[PathBuf], asked: bool, job: std::s
 pub fn delete_permanent(h: *mut c_void, from: &PathBuf, job: std::sync::Arc<crate::jobs::Progress>) -> DeleteResult { delete_shell_items(h, std::slice::from_ref(from), DELETE_PERMANENT_FLAGS, job) }
 fn delete_shell_items(h: *mut c_void, from: &[PathBuf], flags: FILEOPERATION_FLAGS, job: std::sync::Arc<crate::jobs::Progress>) -> DeleteResult {
     if from.is_empty() { return DeleteResult { outcome: Outcome::Done, new_paths: Vec::new(), deleted: Vec::new(), locked: None }; }
+    // With UAC off (or an unfiltered administrator account) the process token is already elevated, so
+    // IFileOperation's elevation prompt can never appear and protected paths fail with E_ACCESSDENIED.
+    // Fall back to direct file-system removal, which succeeds under the elevated token (no recycle bin / undo).
+    let elevated = unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 };
+    if elevated {
+        let mut deleted = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+        for path in from {
+            let res = if path.is_dir() && !path.is_symlink() {
+                std::fs::remove_dir_all(path)
+            } else {
+                std::fs::remove_file(path)
+            };
+            match res {
+                Ok(()) => deleted.push(path.clone()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => deleted.push(path.clone()),
+                Err(e) => errors.push(format!("{}: {e}", path.display())),
+            }
+        }
+        let outcome = if errors.is_empty() { Outcome::Done } else { Outcome::Failed(errors.join("\n")) };
+        return DeleteResult { outcome, new_paths: Vec::new(), deleted, locked: None };
+    }
     let items = std::sync::Arc::new(std::sync::Mutex::new(Deleted::default()));
     let top_level = if from.len() > 1 { from.iter().map(|p| super::path_key(p)).collect() } else { std::collections::HashSet::new() };
     let mut queueing = None;
